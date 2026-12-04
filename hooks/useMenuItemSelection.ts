@@ -1,102 +1,66 @@
 "use client";
 
 import { useState } from "react";
-import type { MenuItem, MenuData } from "@/lib/menu-utils";
-import { isDateExpired } from "@/lib/menu-utils";
-import { useCart, cartItemKey } from "@/context/CartContext";
+import { isDateExpired, type Category, type MenuItem } from "@/lib/menu-utils";
+import { useCart } from "@/context/CartContext";
 
-const ADDED_FEEDBACK_MS = 1500;
+const uniqueFlavors = (item: MenuItem) => [...new Set(item.flavorSchedules.map((fs) => fs.flavor))];
 
+/** 加入購物車流程：開啟品項 → 選口味 → 選取貨日 → 確認加入 */
 export function useMenuItemSelection() {
-  const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
-  const [selectedCategory, setSelectedCategory] =
-    useState<keyof MenuData>("shippableItems");
-  const [selectedFlavor, setSelectedFlavor] = useState("");
-  const [selectedPickupDate, setSelectedPickupDate] = useState("");
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [addedKey, setAddedKey] = useState<string | null>(null);
-
   const { addItem } = useCart();
+  // 關閉時保留 selected，讓面板淡出動畫期間內容不會消失
+  const [selected, setSelected] = useState<{ item: MenuItem; category: Category } | null>(null);
+  const [isOpen, setIsOpen] = useState(false);
+  const [flavor, setFlavor] = useState("");
+  const [pickupDate, setPickupDate] = useState("");
 
-  const flavorOptions = [
-    ...new Set(selectedItem?.flavorSchedules.flatMap((fs) => fs.flavor) || []),
-  ];
+  const schedule = selected?.item.flavorSchedules.find((fs) => fs.flavor === flavor);
 
-  const selectedSchedule = selectedItem?.flavorSchedules.find((fs) =>
-    fs.flavor.includes(selectedFlavor),
-  );
-
-  const currentPrice = selectedSchedule?.price ?? null;
-
-  const selectedFlavorDates = (selectedSchedule?.dates ?? []).filter(
-    (d) => !isDateExpired(d),
-  );
-
-  const openModal = (item: MenuItem, category: keyof MenuData) => {
-    const options = [
-      ...new Set(item.flavorSchedules.flatMap((fs) => fs.flavor)),
-    ];
-    setSelectedItem(item);
-    setSelectedCategory(category);
-    setSelectedFlavor(options.length === 1 ? options[0] : "");
-    setSelectedPickupDate("");
-    setIsModalOpen(true);
+  const open = (item: MenuItem, category: Category) => {
+    const flavors = uniqueFlavors(item);
+    setSelected({ item, category });
+    setFlavor(flavors.length === 1 ? flavors[0] : "");
+    setPickupDate("");
+    setIsOpen(true);
   };
 
-  const closeModal = () => setIsModalOpen(false);
+  const close = () => setIsOpen(false);
 
-  const handleConfirm = () => {
-    if (
-      !selectedItem ||
-      !selectedFlavor ||
-      !selectedPickupDate ||
-      currentPrice === null
-    )
-      return;
+  const selectFlavor = (value: string) => {
+    setFlavor(value);
+    setPickupDate("");
+  };
 
-    const key = cartItemKey(
-      selectedItem.name,
-      selectedFlavor,
-      selectedPickupDate,
-    );
-
+  const confirm = () => {
+    if (!selected || !schedule || !pickupDate) return;
     addItem({
-      name: selectedItem.name,
-      price: currentPrice,
-      img: selectedItem.img,
-      category:
-        selectedCategory === "shippableItems" ? "shippable" : "pickupOnly",
-      flavor: selectedFlavor,
-      pickupDate: selectedPickupDate,
+      name: selected.item.name,
+      price: schedule.price,
+      img: selected.item.img,
+      category: selected.category,
+      flavor,
+      pickupDate,
     });
-
-    setAddedKey(key);
-    setTimeout(() => setAddedKey(null), ADDED_FEEDBACK_MS);
-    closeModal();
-  };
-
-  const selectFlavor = (flavor: string) => {
-    setSelectedFlavor(flavor);
-    setSelectedPickupDate("");
+    close();
   };
 
   return {
-    selectedItem,
-    selectedCategory,
-    selectedFlavor,
-    selectedPickupDate,
-    isModalOpen,
-    addedKey,
-    flavorOptions,
-    currentPrice,
-    selectedFlavorDates,
-    openModal,
-    closeModal,
-    handleConfirm,
+    item: selected?.item ?? null,
+    isOpen,
+    flavor,
+    pickupDate,
+    flavorOptions: selected ? uniqueFlavors(selected.item) : [],
+    /** 選定口味的單價；尚未選口味為 null */
+    price: schedule?.price ?? null,
+    /** 選定口味尚未過期的取貨日 */
+    dates: (schedule?.dates ?? []).filter((d) => !isDateExpired(d)),
+    canConfirm: !!(schedule && pickupDate),
+    open,
+    close,
     selectFlavor,
-    setSelectedPickupDate,
-    setSelectedItem,
-    setSelectedCategory,
+    selectDate: setPickupDate,
+    confirm,
   };
 }
 

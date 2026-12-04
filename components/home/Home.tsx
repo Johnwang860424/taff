@@ -1,34 +1,24 @@
-import Image from "next/image";
 import Link from "next/link";
 import { getSiteImageUrl } from "@/lib/site-images";
 import { getMenuData } from "@/lib/menu";
-import type { MenuData, MenuItem } from "@/lib/menu-utils";
-import FeaturedSection, {
-  type FeaturedEntry,
-} from "@/components/home/FeaturedSection";
+import type { Category, MenuItem } from "@/lib/menu-utils";
+import CoverImage from "@/components/CoverImage";
+import FeaturedSection, { type FeaturedEntry } from "@/components/home/FeaturedSection";
 
 const INTRO_COPY = "感受手工甜點的輕盈口感，傳統工藝與現代創意的完美結合。";
 
-const withCategory = (
-  items: MenuItem[],
-  category: keyof MenuData,
-): FeaturedEntry[] => items.map((item) => ({ item, category }));
+const withCategory = (items: MenuItem[], category: Category): FeaturedEntry[] =>
+  items.map((item) => ({ item, category }));
 
 const Home = async () => {
-  const [imgSrc, menu] = await Promise.all([
-    getSiteImageUrl("home"),
-    getMenuData(),
-  ]);
+  const [imgSrc, menu] = await Promise.all([getSiteImageUrl("home"), getMenuData()]);
 
   // 本週推薦：宅配前兩款 + 自取一款，不足三款時從其餘品項補滿
   const preferred = [
-    ...withCategory(menu.shippableItems.slice(0, 2), "shippableItems"),
-    ...withCategory(menu.pickupOnlyItems.slice(0, 1), "pickupOnlyItems"),
+    ...withCategory(menu.shippable.slice(0, 2), "shippable"),
+    ...withCategory(menu.pickupOnly.slice(0, 1), "pickupOnly"),
   ];
-  const pool = [
-    ...withCategory(menu.shippableItems, "shippableItems"),
-    ...withCategory(menu.pickupOnlyItems, "pickupOnlyItems"),
-  ];
+  const pool = [...withCategory(menu.shippable, "shippable"), ...withCategory(menu.pickupOnly, "pickupOnly")];
   const featured = [
     ...preferred,
     ...pool.filter((entry) => !preferred.some((p) => p.item === entry.item)),
@@ -39,21 +29,10 @@ const Home = async () => {
       {/* ── 手機版 ─────────────────────────────────────────── */}
       <div className="lg:hidden">
         <div className="relative h-[270px] w-full">
-          {imgSrc && (
-            <Image
-              alt="職人手作甜點"
-              src={imgSrc}
-              fill
-              priority
-              sizes="100vw"
-              className="object-cover"
-            />
-          )}
+          <CoverImage src={imgSrc} alt="職人手作甜點" sizes="100vw" priority />
           <div className="absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-[rgba(43,36,30,.62)] to-transparent pointer-events-none" />
           <div className="absolute left-5 right-5 bottom-[18px] pointer-events-none">
-            <p className="text-xs tracking-[0.05em] text-white/85">
-              職人手作 · 每週限量
-            </p>
+            <p className="text-xs tracking-[0.05em] text-white/85">職人手作 · 每週限量</p>
             <h1 className="mt-1.5 font-serif text-[31px] leading-[1.25] text-white">
               每一朵雲，
               <br />
@@ -63,9 +42,7 @@ const Home = async () => {
         </div>
 
         <div className="p-5">
-          <p className="text-[15px] leading-[1.8] text-on-surface-variant">
-            {INTRO_COPY}
-          </p>
+          <p className="text-[15px] leading-[1.8] text-on-surface-variant">{INTRO_COPY}</p>
           <Link
             href="/menu"
             className="mt-[18px] block w-full text-center bg-primary text-on-primary rounded-soft py-[15px] text-[15px] font-medium tracking-[0.04em] active:scale-[0.98] transition-transform"
@@ -103,17 +80,13 @@ const Home = async () => {
         {/* 導覽列實際高度：py-4 (32px) + Logo 50px + 底線 1px = 83px */}
         <section className="flex min-h-[calc(100vh-83px)]">
           <div className="w-1/2 flex flex-col justify-center px-[7vw]">
-            <p className="mb-[18px] text-sm tracking-[0.05em] text-on-surface-variant">
-              職人手作 · 每週限量
-            </p>
+            <p className="mb-[18px] text-sm tracking-[0.05em] text-on-surface-variant">職人手作 · 每週限量</p>
             <h1 className="font-serif text-[64px] leading-[1.2] text-on-surface">
               每一朵雲，
               <br />
               都鑲著糖邊
             </h1>
-            <p className="mt-7 max-w-[400px] text-[17px] leading-[1.85] text-on-surface-variant">
-              {INTRO_COPY}
-            </p>
+            <p className="mt-7 max-w-[400px] text-[17px] leading-[1.85] text-on-surface-variant">{INTRO_COPY}</p>
             <div className="mt-9 flex gap-4">
               <Link
                 href="/menu"
@@ -130,16 +103,7 @@ const Home = async () => {
             </div>
           </div>
           <div className="w-1/2 relative">
-            {imgSrc && (
-              <Image
-                alt="職人手作甜點"
-                src={imgSrc}
-                fill
-                priority
-                sizes="50vw"
-                className="object-cover"
-              />
-            )}
+            <CoverImage src={imgSrc} alt="職人手作甜點" sizes="50vw" priority />
           </div>
         </section>
 

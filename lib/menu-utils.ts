@@ -1,5 +1,16 @@
+/** 前台的品項分類：可宅配 / 限自取 (對應資料庫 products.category 的 宅配 / 自取) */
+export type Category = "shippable" | "pickupOnly";
+
+export const CATEGORY_LABELS: Record<Category, string> = {
+  shippable: "可宅配",
+  pickupOnly: "限自取",
+};
+
+export const CATEGORIES = Object.keys(CATEGORY_LABELS) as Category[];
+
+/** 一個口味的價格與可選日期 */
 export interface FlavorSchedule {
-  flavor: string[];
+  flavor: string;
   price: number;
   dates: string[];
 }
@@ -11,10 +22,7 @@ export interface MenuItem {
   flavorSchedules: FlavorSchedule[];
 }
 
-export interface MenuData {
-  shippableItems: MenuItem[];
-  pickupOnlyItems: MenuItem[];
-}
+export type MenuData = Record<Category, MenuItem[]>;
 
 /**
  * 台灣時區的今天 (YYYY-MM-DD)。
@@ -32,9 +40,7 @@ export const getTaipeiToday = (): string =>
 export const isDateExpired = (dateStr: string): boolean => dateStr < getTaipeiToday();
 
 export const getPriceDisplay = (item: MenuItem): string => {
-  const prices = item.flavorSchedules
-    .map((fs) => fs.price)
-    .filter((p) => p > 0);
+  const prices = item.flavorSchedules.map((fs) => fs.price).filter((p) => p > 0);
   if (prices.length === 0) return "$ —";
   const min = Math.min(...prices);
   const max = Math.max(...prices);

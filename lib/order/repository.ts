@@ -1,12 +1,9 @@
 import type { Tx } from "@/lib/db";
-import type { OrderForm } from "./validation";
+import { SOCIAL_PLATFORMS } from "@/lib/social";
+import type { DeliveryMethod, OrderForm } from "./validation";
 import type { ResolvedOrderItem } from "./inventory";
 
-function buildSocialUrl(form: OrderForm): string {
-  if (form.facebook) return `https://www.facebook.com/${form.facebook}`;
-  if (form.instagram) return `https://www.instagram.com/${form.instagram}`;
-  return "";
-}
+const DELIVERY_LABELS: Record<DeliveryMethod, string> = { pickup: "自取", shippable: "宅配" };
 
 /**
  * 寫入訂單主表 + 明細，並扣減對應庫存。
@@ -15,17 +12,19 @@ function buildSocialUrl(form: OrderForm): string {
 export async function writeOrder(
   tx: Tx,
   form: OrderForm,
-  deliveryMethod: "pickup" | "shippable",
+  deliveryMethod: DeliveryMethod,
   items: ResolvedOrderItem[],
 ): Promise<number> {
-  const deliveryLabel = deliveryMethod === "pickup" ? "自取" : "宅配";
+  const socialUrl = form.socialUsername
+    ? SOCIAL_PLATFORMS[form.socialPlatform].profileUrl(form.socialUsername)
+    : "";
   const totalAmount = items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
 
   const { rows } = await tx.query<{ id: number }>(
     `INSERT INTO orders (name, phone, social_account, address, delivery_method, total_amount, note)
      VALUES ($1, $2, $3, $4, $5, $6, $7)
      RETURNING id`,
-    [form.name, form.phone, buildSocialUrl(form), form.address, deliveryLabel, totalAmount, form.note],
+    [form.name, form.phone, socialUrl, form.address, DELIVERY_LABELS[deliveryMethod], totalAmount, form.note],
   );
   const orderId = rows[0].id;
 
@@ -45,10 +44,11 @@ export async function writeOrder(
         item.unitPrice * item.quantity,
       ],
     );
-    await tx.query(
-      "UPDATE inventory SET stock = stock - $1 WHERE variant_id = $2 AND date = $3",
-      [item.quantity, item.variantId, item.pickupDate],
-    );
+    await tx.query("UPDATE inventory SET stock = stock - $1 WHERE variant_id = $2 AND date = $3", [
+      item.quantity,
+      item.variantId,
+      item.pickupDate,
+    ]);
   }
 
   return orderId;

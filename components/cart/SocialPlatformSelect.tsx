@@ -1,43 +1,36 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { Facebook, Instagram, ChevronDown } from "lucide-react";
+import { Facebook, Instagram, ChevronDown, type LucideIcon } from "lucide-react";
+import { SOCIAL_PLATFORMS, SOCIAL_PLATFORM_IDS, type SocialPlatform } from "@/lib/social";
 
-type Platform = "facebook" | "instagram";
+const ICONS: Record<SocialPlatform, LucideIcon> = { instagram: Instagram, facebook: Facebook };
 
-type Props = {
-  value: Platform;
-  onChange: (value: Platform) => void;
-  hasError: boolean;
+const PlatformIcon = ({ platform }: { platform: SocialPlatform }) => {
+  const Icon = ICONS[platform];
+  return <Icon size={14} strokeWidth={1.25} className="text-on-surface-variant" />;
 };
 
-const PLATFORMS = [
-  {
-    value: "instagram" as const,
-    label: "Instagram",
-    icon: <Instagram size={14} strokeWidth={1.25} className="text-on-surface-variant" />,
-  },
-  {
-    value: "facebook" as const,
-    label: "Facebook",
-    icon: <Facebook size={14} strokeWidth={1.25} className="text-on-surface-variant" />,
-  },
-];
-
-const SocialPlatformSelect = ({ value, onChange, hasError }: Props) => {
+/** 社群平台下拉選單 (點外面自動收起) */
+const SocialPlatformSelect = ({
+  value,
+  onChange,
+  hasError,
+}: {
+  value: SocialPlatform;
+  onChange: (value: SocialPlatform) => void;
+  hasError: boolean;
+}) => {
   const [isOpen, setIsOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node))
-        setIsOpen(false);
+      if (ref.current && !ref.current.contains(e.target as Node)) setIsOpen(false);
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
-
-  const current = PLATFORMS.find((p) => p.value === value)!;
 
   return (
     <div className="relative w-36 shrink-0" ref={ref}>
@@ -49,39 +42,35 @@ const SocialPlatformSelect = ({ value, onChange, hasError }: Props) => {
         } py-3 text-base font-sans text-on-surface focus:outline-none focus:border-primary transition-colors`}
       >
         <span className="flex items-center gap-2">
-          {current.icon}
-          <span>{current.label}</span>
+          <PlatformIcon platform={value} />
+          <span>{SOCIAL_PLATFORMS[value].label}</span>
         </span>
         <ChevronDown
           size={14}
           strokeWidth={1.25}
-          className={`text-on-surface-variant/60 transition-transform duration-200 ${
-            isOpen ? "rotate-180" : ""
-          }`}
+          className={`text-on-surface-variant/60 transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`}
         />
       </button>
 
       {isOpen && (
         <div className="absolute top-[calc(100%+4px)] left-0 z-20 w-full bg-background rounded-soft border border-ghost-line shadow-sm overflow-hidden">
-          {PLATFORMS.map((platform) => (
+          {SOCIAL_PLATFORM_IDS.map((platform) => (
             <button
-              key={platform.value}
+              key={platform}
               type="button"
               onClick={() => {
-                onChange(platform.value);
+                onChange(platform);
                 setIsOpen(false);
               }}
               className={`w-full flex items-center gap-2.5 px-4 py-3 text-sm font-sans transition-colors ${
-                value === platform.value
+                value === platform
                   ? "bg-primary-fixed/40 text-primary"
                   : "text-on-surface-variant hover:bg-surface-container"
               }`}
             >
-              {platform.icon}
-              {platform.label}
-              {value === platform.value && (
-                <span className="ml-auto w-1.5 h-1.5 rounded-full bg-primary" />
-              )}
+              <PlatformIcon platform={platform} />
+              {SOCIAL_PLATFORMS[platform].label}
+              {value === platform && <span className="ml-auto w-1.5 h-1.5 rounded-full bg-primary" />}
             </button>
           ))}
         </div>

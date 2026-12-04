@@ -1,5 +1,13 @@
 import { NextResponse } from "next/server";
+import { SOCIAL_PLATFORMS, isSocialPlatform } from "@/lib/social";
 
+const BROWSER_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+/**
+ * GET: 盡力檢查社群帳號是否存在 → { exists: true | false | null }。
+ * null = 無法判斷 (403、轉址、逾時…)，前台遇到 null 不阻擋下單。
+ */
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const platform = searchParams.get("platform");
@@ -8,35 +16,20 @@ export async function GET(req: Request) {
   if (!platform || !username) {
     return NextResponse.json({ error: "Missing params" }, { status: 400 });
   }
-
-  const cleanUsername = username.replace(/^@/, "");
-
-  let url: string;
-  if (platform === "instagram") {
-    url = `https://www.instagram.com/${encodeURIComponent(cleanUsername)}/`;
-  } else if (platform === "facebook") {
-    url = `https://www.facebook.com/${encodeURIComponent(cleanUsername)}`;
-  } else {
+  if (!isSocialPlatform(platform)) {
     return NextResponse.json({ error: "Invalid platform" }, { status: 400 });
   }
 
+  const url = SOCIAL_PLATFORMS[platform].profileUrl(encodeURIComponent(username.replace(/^@/, "")));
   try {
     const res = await fetch(url, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        Accept: "text/html",
-      },
+      headers: { "User-Agent": BROWSER_UA, Accept: "text/html" },
       redirect: "follow",
       signal: AbortSignal.timeout(8000),
     });
-
-    if (res.status === 404) return NextResponse.json({ exists: false });
-    if (res.status === 200) return NextResponse.json({ exists: true });
-    // 其他狀態碼（403、302 等）→ 無法判斷，略過驗證
-    return NextResponse.json({ exists: null });
+    const exists = res.status === 200 ? true : res.status === 404 ? false : null;
+    return NextResponse.json({ exists });
   } catch {
-    // 逾時或網路錯誤 → 略過驗證，不阻擋訂單送出
     return NextResponse.json({ exists: null });
   }
 }

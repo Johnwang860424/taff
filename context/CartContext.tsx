@@ -1,29 +1,32 @@
 "use client";
 
 import { createContext, useContext, useState, useCallback, useEffect } from "react";
-import { isDateExpired } from "@/lib/menu-utils";
+import { isDateExpired, type Category } from "@/lib/menu-utils";
 
 export type CartItem = {
   name: string;
   price: number;
   img: string;
-  category: "shippable" | "pickupOnly";
+  category: Category;
   flavor: string;
   pickupDate: string;
   quantity: number;
 };
 
-export const cartItemKey = (
-  name: string,
-  flavor: string,
-  pickupDate: string
-) => `${name}::${flavor}::${pickupDate}`;
+/** 購物車明細的識別：同品項同口味但不同取貨日視為不同明細 */
+export type CartLine = Pick<CartItem, "name" | "flavor" | "pickupDate">;
+
+export const cartItemKey = ({ name, flavor, pickupDate }: CartLine) =>
+  `${name}::${flavor}::${pickupDate}`;
+
+const sameLine = (a: CartLine, b: CartLine) => cartItemKey(a) === cartItemKey(b);
 
 type CartContextType = {
   items: CartItem[];
   addItem: (item: Omit<CartItem, "quantity">) => void;
-  removeItem: (name: string, flavor: string, pickupDate: string) => void;
-  updateQuantity: (name: string, flavor: string, pickupDate: string, quantity: number) => void;
+  removeItem: (line: CartLine) => void;
+  /** 數量 <= 0 時移除該明細 */
+  updateQuantity: (line: CartLine, quantity: number) => void;
   clearCart: () => void;
   totalItems: number;
   totalPrice: number;
@@ -31,11 +34,10 @@ type CartContextType = {
 
 const CART_STORAGE_KEY = "taff_cart";
 
+/** 讀取 localStorage 的購物車，丟掉取貨日已過的明細 */
 const loadCart = (): CartItem[] => {
   try {
-    const raw = localStorage.getItem(CART_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: CartItem[] = JSON.parse(raw);
+    const parsed: CartItem[] = JSON.parse(localStorage.getItem(CART_STORAGE_KEY) ?? "[]");
     return parsed.filter((item) => !isDateExpired(item.pickupDate));
   } catch {
     return [];
@@ -45,68 +47,36 @@ const loadCart = (): CartItem[] => {
 const CartContext = createContext<CartContextType | null>(null);
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
-  const [items, setItems] = useState<CartItem[]>(() => {
-    if (typeof window === "undefined") return [];
-    return loadCart();
-  });
+  const [items, setItems] = useState<CartItem[]>(() =>
+    typeof window === "undefined" ? [] : loadCart(),
+  );
 
   useEffect(() => {
     localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(items));
   }, [items]);
 
-  const addItem = useCallback((item: Omit<CartItem, "quantity">) => {
-    const key = cartItemKey(item.name, item.flavor, item.pickupDate);
-    setItems((prev) => {
-      const existing = prev.find(
-        (i) => cartItemKey(i.name, i.flavor, i.pickupDate) === key
-      );
-      if (existing) {
-        return prev.map((i) =>
-          cartItemKey(i.name, i.flavor, i.pickupDate) === key
-            ? { ...i, quantity: i.quantity + 1 }
-            : i
-        );
-      }
-      return [...prev, { ...item, quantity: 1 }];
-    });
-  }, []);
-
-  const removeItem = useCallback(
-    (name: string, flavor: string, pickupDate: string) => {
-      const key = cartItemKey(name, flavor, pickupDate);
+  const addItem = useCallback(
+    (item: Omit<CartItem, "quantity">) =>
       setItems((prev) =>
-        prev.filter((i) => cartItemKey(i.name, i.flavor, i.pickupDate) !== key)
-      );
-    },
-    []
+        prev.some((i) => sameLine(i, item))
+          ? prev.map((i) => (sameLine(i, item) ? { ...i, quantity: i.quantity + 1 } : i))
+          : [...prev, { ...item, quantity: 1 }],
+      ),
+    [],
   );
 
   const updateQuantity = useCallback(
-    (name: string, flavor: string, pickupDate: string, quantity: number) => {
-      const key = cartItemKey(name, flavor, pickupDate);
-      if (quantity <= 0) {
-        setItems((prev) =>
-          prev.filter(
-            (i) => cartItemKey(i.name, i.flavor, i.pickupDate) !== key
-          )
-        );
-      } else {
-        setItems((prev) =>
-          prev.map((i) =>
-            cartItemKey(i.name, i.flavor, i.pickupDate) === key
-              ? { ...i, quantity }
-              : i
-          )
-        );
-      }
-    },
-    []
+    (line: CartLine, quantity: number) =>
+      setItems((prev) =>
+        quantity <= 0
+          ? prev.filter((i) => !sameLine(i, line))
+          : prev.map((i) => (sameLine(i, line) ? { ...i, quantity } : i)),
+      ),
+    [],
   );
 
+  const removeItem = useCallback((line: CartLine) => updateQuantity(line, 0), [updateQuantity]);
   const clearCart = useCallback(() => setItems([]), []);
-
-  const totalItems = items.reduce((sum, i) => sum + i.quantity, 0);
-  const totalPrice = items.reduce((sum, i) => sum + i.price * i.quantity, 0);
 
   return (
     <CartContext
@@ -116,8 +86,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         removeItem,
         updateQuantity,
         clearCart,
-        totalItems,
-        totalPrice,
+        totalItems: items.reduce((sum, i) => sum + i.quantity, 0),
+        totalPrice: items.reduce((sum, i) => sum + i.price * i.quantity, 0),
       }}
     >
       {children}
