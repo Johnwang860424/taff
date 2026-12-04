@@ -27,9 +27,9 @@ Env vars only: `DATABASE_URL` (Neon, shared with taff-backend) and `ADMIN_SECRET
 ### Menu data flow (`lib/menu.ts`)
 
 - Tables: `products`, `variants` (flavor + price per product), `inventory` (stock per variant per pickup date).
-- `getStaticData()` wraps the products+variants query in `unstable_cache` tagged `"menu"` — this is invalidated on demand by the admin backend calling `POST /api/revalidate` with that tag, not by time.
-- `getMenuData()` always re-reads `inventory` live (uncached) on every request, then merges it with the cached static data in `buildMenuData()`.
-- Products are split into `shippableItems` (category `"宅配"`) vs `pickupOnlyItems` (category `"自取"`) — this pickup/shippable distinction is the recurring domain split threaded through cart, order form, and validation.
+- `getCatalog()` wraps the products+variants query in `unstable_cache` tagged `"menu"` (bump its cache key when the cached row shape changes — the Vercel data cache outlives deploys) — this is invalidated on demand by the admin backend calling `POST /api/revalidate` with that tag, not by time.
+- `getMenuData()` always re-reads `inventory` live (uncached) on every request, then merges it with the cached catalog.
+- `MenuData` is `Record<Category, MenuItem[]>` with `Category = "shippable" | "pickupOnly"` (DB category `"宅配"` / `"自取"`; labels in `CATEGORY_LABELS`, `lib/menu-utils.ts`). The same `Category` value is stored on cart items — this pickup/shippable distinction is the recurring domain split threaded through cart, order form, and validation.
 - Dates are `YYYY-MM-DD` TEXT columns. "Today" is always computed in Asia/Taipei (`getTaipeiToday()` / `isDateExpired()` in `lib/menu-utils.ts`) because Vercel runs in UTC — use these helpers instead of `new Date()` comparisons, on server and client alike.
 - `getMenuData()` only reads inventory rows with `stock > 0` and `date >= today`.
 
@@ -45,11 +45,15 @@ Single request, single DB transaction (`withTransaction`):
 2. `lib/order/inventory.ts`'s `checkOrder(tx, items)` — resolves each `(name, flavor)` to a variant in one query; rejects removed items, **price mismatches** (client price is never trusted — DB price is used), and expired pickup dates; then locks the relevant `inventory` rows with `FOR UPDATE` and compares summed quantity per `(variantId, pickupDate)`. Failures return HTTP 409 `{ error: <title>, items: string[] }`; the cart shows `error` as the title.
 3. `lib/order/repository.ts`'s `writeOrder(tx, ...)` — inserts `orders` (`RETURNING id`) + `order_items` and decrements stock, using DB prices for totals.
 
-Client-side, `hooks/useOrderForm.ts` runs a social-account existence check (`GET /api/social-validate`, scrapes facebook.com/instagram.com — best-effort, treats timeouts/ambiguous responses as "skip, don't block") before submitting the order.
+Client-side, `hooks/useOrderForm.ts` owns form state/validation and calls `lib/order/client.ts` (`isSocialAccountMissing` → `GET /api/social-validate`, which scrapes facebook.com/instagram.com — best-effort, treats timeouts/ambiguous responses as "skip, don't block"; then `postOrder`). The order body sends `form.socialPlatform` + `form.socialUsername`; `writeOrder` stores the profile URL.
+
+### Social platforms (`lib/social.ts`)
+
+`SOCIAL_PLATFORMS` is the single registry (label, profile URL, URL-extraction and username regexes) used by the order form validation, `SocialPlatformSelect`, `writeOrder` and `/api/social-validate`. Add a platform there (plus its icon in `SocialPlatformSelect`), not per call site.
 
 ### Cart state (`context/CartContext.tsx`)
 
-- Cart identity key is `(name, flavor, pickupDate)` via `cartItemKey()` — same product+flavor on a different pickup date is a distinct line item, not a quantity bump. Anything touching cart merging/dedup logic must preserve this.
+- Cart identity key is `(name, flavor, pickupDate)` via `cartItemKey(line)`; `removeItem` / `updateQuantity` take that `CartLine` object (quantity ≤ 0 removes) — same product+flavor on a different pickup date is a distinct line item, not a quantity bump. Anything touching cart merging/dedup logic must preserve this.
 - Persisted to `localStorage` (`taff_cart`); on load, items whose `pickupDate` is already in the past are silently dropped.
 
 ### Cache invalidation contract
@@ -61,8 +65,8 @@ Client-side, `hooks/useOrderForm.ts` runs a social-account existence check (`GET
 `/` home, `/menu`, `/brand` (關於塔芙 — merged brand story + contact info), `/cart` — each page under `app/` is a thin wrapper that renders the corresponding component from `components/{home,brand,menu,cart}/` (cart renders inline in `app/cart/page.tsx`). There is no `/contact` route anymore; the former contact page's content lives on `/brand`.
 
 Navigation is rendered by two components in `app/layout.tsx`, switching at the `md` breakpoint:
-- `components/Navbar.tsx` — one sticky `top-0` block containing the mobile top bar (h-14, brand identity only) and the desktop nav (links from `constants/menu.ts` + cart icon with badge).
-- `components/MobileTabBar.tsx` — fixed bottom tab bar (`md:hidden`, h-16 + `env(safe-area-inset-bottom)`), tabs 首頁/菜單/購物車/我們.
+- `components/Navbar.tsx` — one sticky `top-0` block containing the mobile top bar (h-14, brand identity only) and the desktop nav (links from `NAV_ITEMS` in `constants/nav.ts`, minus `/cart`, + cart icon with `CartBadge`).
+- `components/MobileTabBar.tsx` — fixed bottom tab bar (`md:hidden`, h-16 + `env(safe-area-inset-bottom)`), tabs from the same `NAV_ITEMS` (首頁/季節嚴選/購物車/品牌故事).
 
 Bottom-bar geometry is a contract shared across files: the layout wraps children in `pb-[calc(64px+env(safe-area-inset-bottom))] md:pb-0`, the cart submit bar sticks at `bottom-[calc(64px+env(safe-area-inset-bottom))]`, and the mobile menu category pills stick at `top-14` (below the h-14 header). Change one and you must change them together. Avoid `min-h-screen` on page `<main>`s — combined with the header/tab-bar space it makes even empty pages scroll.
 
@@ -70,7 +74,7 @@ Menu UI is split into `Desktop`/`Mobile` variant components rather than one resp
 
 ### Add-to-cart UI (shared)
 
-The order-selection flow (pick flavor → pick pickup date → add) lives in `hooks/useMenuItemSelection.ts` and is rendered by shared shells: `components/menu/AddToCartSheet.tsx` (mobile bottom sheet, swipe-to-close) and `AddToCartDialog.tsx` (desktop centered modal), both wrapping `AddToCartModalContent`. The menu pages and the home 本週推薦 section (`components/home/FeaturedSection.tsx`) all reuse these — change the flow there, not per-page.
+The order-selection flow (pick flavor → pick pickup date → add) lives in `hooks/useMenuItemSelection.ts` and is rendered by shared shells: `components/menu/AddToCartSheet.tsx` (mobile bottom sheet, swipe-to-close) and `AddToCartDialog.tsx` (desktop centered modal), both wrapping `AddToCartContent` (`AddToCartModal.tsx`, which also renders the confirm button). Shared primitives: `components/CoverImage.tsx` (fill image with optional placeholder) and `components/Pill.tsx` (category / delivery toggles). The menu pages and the home 本週推薦 section (`components/home/FeaturedSection.tsx`) all reuse these — change the flow there, not per-page.
 
 ### Design system
 

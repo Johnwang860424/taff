@@ -33,16 +33,6 @@
     }
 }
 
-@keyframes expandLine {
-    from {
-        width: 0;
-    }
-
-    to {
-        width: 2.5rem;
-    }
-}
-
 @keyframes fillFadeIn {
 
     0%,
@@ -67,10 +57,6 @@
     animation:
         draw 2s ease-out forwards,
         fillFadeIn 2.5s ease-out forwards;
-}
-
-.line-animation {
-    animation: expandLine 2s ease-in-out;
 }
 
 body {

@@ -1,101 +1,76 @@
 import { unstable_cache } from "next/cache";
 import { query } from "@/lib/db";
-export type { FlavorSchedule, MenuItem, MenuData } from "./menu-utils";
-export { isDateExpired, getPriceDisplay } from "./menu-utils";
-import { getTaipeiToday } from "./menu-utils";
-import type { FlavorSchedule, MenuData, MenuItem } from "@/lib/menu-utils";
+import { getTaipeiToday, type Category, type MenuData } from "@/lib/menu-utils";
 
-// ── 資料列 ────────────────────────────────────────────────────
+/** 資料庫 products.category → 前台分類 */
+const CATEGORY_BY_DB: Record<string, Category> = { 宅配: "shippable", 自取: "pickupOnly" };
 
 interface ProductRow {
   id: number;
   name: string;
-  image_url: string;
+  img: string;
   description: string;
-  category: string; // "宅配" | "自取"
+  category: string;
 }
 
 interface VariantRow {
   id: number;
-  product_id: number;
-  flavor_name: string;
+  productId: number;
+  flavor: string;
   price: number;
 }
 
 interface InventoryRow {
-  variant_id: number;
+  variantId: number;
   date: string;
-  stock: number;
 }
 
-// ── 組裝 MenuData ──────────────────────────────────────────────
-
-const buildMenuData = (
-  products: ProductRow[],
-  variants: VariantRow[],
-  inventory: InventoryRow[],
-): MenuData => {
-  const shippableItems: MenuItem[] = [];
-  const pickupOnlyItems: MenuItem[] = [];
-
-  for (const product of products) {
-    if (!product.id || !product.name) continue;
-
-    const flavorSchedules: FlavorSchedule[] = variants
-      .filter((v) => v.product_id === product.id && v.flavor_name)
-      .map((variant) => ({
-        flavor: [variant.flavor_name],
-        price: variant.price,
-        dates: inventory
-          .filter((inv) => inv.variant_id === variant.id)
-          .map((inv) => inv.date),
-      }));
-
-    const menuItem: MenuItem = {
-      name: product.name,
-      img: product.image_url,
-      description: product.description ?? "",
-      flavorSchedules,
-    };
-
-    if (product.category === "宅配") {
-      shippableItems.push(menuItem);
-    } else if (product.category === "自取") {
-      pickupOnlyItems.push(menuItem);
-    }
-  }
-
-  return { shippableItems, pickupOnlyItems };
-};
-
-// ── 靜態資料快取（Products + Variants）────────────────────────
-// 後台新增/修改/刪除品項時會呼叫 /api/revalidate (tag "menu") 讓這份快取失效。
-
-const getStaticData = unstable_cache(
+/**
+ * 品項 + 口味 (不含庫存) 的快取。
+ * 後台新增/修改/刪除品項時會呼叫 /api/revalidate (tag "menu") 讓這份快取失效。
+ */
+const getCatalog = unstable_cache(
   async () => {
     const [products, variants] = await Promise.all([
       query<ProductRow>(
-        "SELECT id, name, image_url, description, category FROM products ORDER BY created_at, id",
+        "SELECT id, name, image_url AS img, description, category FROM products ORDER BY created_at, id",
       ),
-      query<VariantRow>("SELECT id, product_id, flavor_name, price FROM variants ORDER BY id"),
+      query<VariantRow>(
+        `SELECT id, product_id AS "productId", flavor_name AS flavor, price FROM variants ORDER BY id`,
+      ),
     ]);
     return { products, variants };
   },
-  ["menu-static-cache-v2"],
+  ["menu-static-cache-v3"],
   { revalidate: false, tags: ["menu"] },
 );
 
-// ── 對外 API：每次請求都取得即時庫存 ──────────────────────────
-
-export const getMenuData = async (): Promise<MenuData> => {
-  // 只取今天 (台灣時區) 以後、還有庫存的日期
-  const [staticData, inventory] = await Promise.all([
-    getStaticData(),
+/** 菜單資料：品項走快取，庫存每次請求即時讀取 (只取台灣時區今天以後、還有庫存的日期) */
+export async function getMenuData(): Promise<MenuData> {
+  const [{ products, variants }, inventory] = await Promise.all([
+    getCatalog(),
     query<InventoryRow>(
-      "SELECT variant_id, date, stock FROM inventory WHERE stock > 0 AND date >= $1 ORDER BY date",
+      `SELECT variant_id AS "variantId", date FROM inventory WHERE stock > 0 AND date >= $1 ORDER BY date`,
       [getTaipeiToday()],
     ),
   ]);
 
-  return buildMenuData(staticData.products, staticData.variants, inventory);
-};
+  const menu: MenuData = { shippable: [], pickupOnly: [] };
+  for (const product of products) {
+    const category = CATEGORY_BY_DB[product.category];
+    if (!category || !product.name) continue;
+    menu[category].push({
+      name: product.name,
+      img: product.img,
+      description: product.description ?? "",
+      flavorSchedules: variants
+        .filter((v) => v.productId === product.id && v.flavor)
+        .map((v) => ({
+          flavor: v.flavor,
+          price: v.price,
+          dates: inventory.filter((inv) => inv.variantId === v.id).map((inv) => inv.date),
+        })),
+    });
+  }
+  return menu;
+}
