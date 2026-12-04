@@ -1,4 +1,4 @@
-import type { D1Database } from "@cloudflare/workers-types";
+import type { Tx } from "@/lib/db";
 import type { OrderForm } from "./validation";
 import type { ResolvedOrderItem } from "./inventory";
 
@@ -8,56 +8,48 @@ function buildSocialUrl(form: OrderForm): string {
   return "";
 }
 
-/** 寫入訂單主表 + 明細，並扣減對應庫存 (單一 batch，原子執行) */
+/**
+ * 寫入訂單主表 + 明細，並扣減對應庫存。
+ * 必須在 checkOrder() 的同一個交易內呼叫 (庫存列已被鎖住且確認足夠)。
+ */
 export async function writeOrder(
-  db: D1Database,
+  tx: Tx,
   form: OrderForm,
   deliveryMethod: "pickup" | "shippable",
   items: ResolvedOrderItem[],
-): Promise<void> {
+): Promise<number> {
   const deliveryLabel = deliveryMethod === "pickup" ? "自取" : "宅配";
-  const socialUrl = buildSocialUrl(form);
-  const totalAmount = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const totalAmount = items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
 
-  const orderResult = await db
-    .prepare(
-      `INSERT INTO orders (name, phone, social_account, address, delivery_method, total_amount, note)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(form.name, form.phone, socialUrl, form.address, deliveryLabel, totalAmount, form.note)
-    .run();
+  const { rows } = await tx.query<{ id: number }>(
+    `INSERT INTO orders (name, phone, social_account, address, delivery_method, total_amount, note)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     RETURNING id`,
+    [form.name, form.phone, buildSocialUrl(form), form.address, deliveryLabel, totalAmount, form.note],
+  );
+  const orderId = rows[0].id;
 
-  const orderId = orderResult.meta.last_row_id;
-
-  const statements = items.map((item) => {
-    const categoryLabel = item.category === "pickupOnly" ? "限自取" : "可宅配";
-    return db
-      .prepare(
-        `INSERT INTO order_items (order_id, variant_id, product_type, product_name, flavor_name, pickup_date, quantity, unit_price, subtotal)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
+  for (const item of items) {
+    await tx.query(
+      `INSERT INTO order_items (order_id, variant_id, product_type, product_name, flavor_name, pickup_date, quantity, unit_price, subtotal)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
         orderId,
         item.variantId,
-        categoryLabel,
+        item.productType,
         item.name,
         item.flavor,
         item.pickupDate,
         item.quantity,
-        item.price,
-        item.price * item.quantity,
-      );
-  });
-
-  for (const item of items) {
-    if (item.variantId) {
-      statements.push(
-        db
-          .prepare("UPDATE inventory SET stock = stock - ? WHERE variant_id = ? AND date = ?")
-          .bind(item.quantity, item.variantId, item.pickupDate),
-      );
-    }
+        item.unitPrice,
+        item.unitPrice * item.quantity,
+      ],
+    );
+    await tx.query(
+      "UPDATE inventory SET stock = stock - $1 WHERE variant_id = $2 AND date = $3",
+      [item.quantity, item.variantId, item.pickupDate],
+    );
   }
 
-  await db.batch(statements);
+  return orderId;
 }

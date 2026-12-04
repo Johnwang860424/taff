@@ -1,7 +1,7 @@
 
 import Home from '@/components/home/Home';
 
-// 每次請求即時讀 R2 圖片；純靜態頁在 OpenNext 上會不穩定地渲染成空圖
+// 本週推薦要顯示即時庫存，所以每次請求渲染 (品項與圖片本身走 tag 快取)
 export const dynamic = 'force-dynamic';
 
 export default function Page() {

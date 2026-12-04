@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useState, useCallback, useEffect } from "react";
+import { isDateExpired } from "@/lib/menu-utils";
 
 export type CartItem = {
   name: string;
@@ -35,9 +36,7 @@ const loadCart = (): CartItem[] => {
     const raw = localStorage.getItem(CART_STORAGE_KEY);
     if (!raw) return [];
     const parsed: CartItem[] = JSON.parse(raw);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return parsed.filter((item) => new Date(item.pickupDate) >= today);
+    return parsed.filter((item) => !isDateExpired(item.pickupDate));
   } catch {
     return [];
   }

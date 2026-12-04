@@ -39,10 +39,6 @@ dist-ssr
 
 # Testing
 coverage/
-# OpenNext
-.open-next
 
-# wrangler files
-.wrangler
-.dev.vars*
-!.dev.vars.example
+# vercel
+.vercel

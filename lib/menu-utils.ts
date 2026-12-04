@@ -16,11 +16,20 @@ export interface MenuData {
   pickupOnlyItems: MenuItem[];
 }
 
-export const isDateExpired = (dateStr: string): boolean => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return new Date(dateStr) < today;
-};
+/**
+ * 台灣時區的今天 (YYYY-MM-DD)。
+ * 伺服器 (Vercel) 跑在 UTC、瀏覽器跑在使用者時區，統一以店家時區判斷日期才不會差一天。
+ */
+export const getTaipeiToday = (): string =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Taipei",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+
+/** 取貨日期 (YYYY-MM-DD) 是否已過 (以台灣時區的今天為準，今天仍可選) */
+export const isDateExpired = (dateStr: string): boolean => dateStr < getTaipeiToday();
 
 export const getPriceDisplay = (item: MenuItem): string => {
   const prices = item.flavorSchedules
