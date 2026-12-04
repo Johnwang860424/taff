@@ -1,12 +1,11 @@
 import { unstable_cache } from "next/cache";
-import { getDb } from "@/lib/cloudflare";
-import { toLocalImageUrl } from "@/lib/images";
+import { query } from "@/lib/db";
 export type { FlavorSchedule, MenuItem, MenuData } from "./menu-utils";
 export { isDateExpired, getPriceDisplay } from "./menu-utils";
-import { isDateExpired } from "./menu-utils";
+import { getTaipeiToday } from "./menu-utils";
 import type { FlavorSchedule, MenuData, MenuItem } from "@/lib/menu-utils";
 
-// ── D1 資料列 ──────────────────────────────────────────────────
+// ── 資料列 ────────────────────────────────────────────────────
 
 interface ProductRow {
   id: number;
@@ -29,56 +28,12 @@ interface InventoryRow {
   stock: number;
 }
 
-// ── 內部 raw 介面 ──────────────────────────────────────────────
-
-interface RawProduct {
-  id: number;
-  name: string;
-  imageUrl: string;
-  description: string;
-  category: string;
-}
-
-interface RawVariant {
-  id: number;
-  productId: number;
-  flavorName: string;
-  price: number;
-}
-
-interface RawInventory {
-  variantId: number;
-  date: string;
-  stock: number;
-}
-
-const rowToProduct = (r: ProductRow): RawProduct => ({
-  id: r.id,
-  name: r.name,
-  imageUrl: toLocalImageUrl(r.image_url),
-  description: r.description,
-  category: r.category,
-});
-
-const rowToVariant = (r: VariantRow): RawVariant => ({
-  id: r.id,
-  productId: r.product_id,
-  flavorName: r.flavor_name,
-  price: r.price,
-});
-
-const rowToInventory = (r: InventoryRow): RawInventory => ({
-  variantId: r.variant_id,
-  date: r.date,
-  stock: r.stock,
-});
-
 // ── 組裝 MenuData ──────────────────────────────────────────────
 
 const buildMenuData = (
-  products: RawProduct[],
-  variants: RawVariant[],
-  inventory: RawInventory[],
+  products: ProductRow[],
+  variants: VariantRow[],
+  inventory: InventoryRow[],
 ): MenuData => {
   const shippableItems: MenuItem[] = [];
   const pickupOnlyItems: MenuItem[] = [];
@@ -86,30 +41,19 @@ const buildMenuData = (
   for (const product of products) {
     if (!product.id || !product.name) continue;
 
-    const productVariants = variants.filter((v) => v.productId === product.id);
-
-    const flavorSchedules: FlavorSchedule[] = productVariants
-      .map((variant) => {
-        const dates = inventory
-          .filter(
-            (inv) =>
-              inv.variantId === variant.id &&
-              inv.stock > 0 &&
-              !isDateExpired(inv.date),
-          )
-          .map((inv) => inv.date);
-
-        return {
-          flavor: [variant.flavorName],
-          price: variant.price,
-          dates,
-        };
-      })
-      .filter((fs) => fs.flavor[0]);
+    const flavorSchedules: FlavorSchedule[] = variants
+      .filter((v) => v.product_id === product.id && v.flavor_name)
+      .map((variant) => ({
+        flavor: [variant.flavor_name],
+        price: variant.price,
+        dates: inventory
+          .filter((inv) => inv.variant_id === variant.id)
+          .map((inv) => inv.date),
+      }));
 
     const menuItem: MenuItem = {
       name: product.name,
-      img: product.imageUrl,
+      img: product.image_url,
       description: product.description ?? "",
       flavorSchedules,
     };
@@ -125,36 +69,33 @@ const buildMenuData = (
 };
 
 // ── 靜態資料快取（Products + Variants）────────────────────────
-// 後台新增/修改/刪除品項時會呼叫 revalidateTag("menu") 通知這裡重新抓取。
+// 後台新增/修改/刪除品項時會呼叫 /api/revalidate (tag "menu") 讓這份快取失效。
 
 const getStaticData = unstable_cache(
   async () => {
-    const db = await getDb();
-    const [productsRes, variantsRes] = await db.batch([
-      db.prepare("SELECT * FROM products ORDER BY created_at"),
-      db.prepare("SELECT * FROM variants"),
+    const [products, variants] = await Promise.all([
+      query<ProductRow>(
+        "SELECT id, name, image_url, description, category FROM products ORDER BY created_at, id",
+      ),
+      query<VariantRow>("SELECT id, product_id, flavor_name, price FROM variants ORDER BY id"),
     ]);
-
-    return {
-      products: (productsRes.results as unknown as ProductRow[]).map(rowToProduct),
-      variants: (variantsRes.results as unknown as VariantRow[]).map(rowToVariant),
-    };
+    return { products, variants };
   },
-  ["menu-static-cache-v1"],
+  ["menu-static-cache-v2"],
   { revalidate: false, tags: ["menu"] },
 );
 
 // ── 對外 API：每次請求都取得即時庫存 ──────────────────────────
 
 export const getMenuData = async (): Promise<MenuData> => {
-  const db = await getDb();
-
-  const [staticData, inventoryRes] = await Promise.all([
+  // 只取今天 (台灣時區) 以後、還有庫存的日期
+  const [staticData, inventory] = await Promise.all([
     getStaticData(),
-    db.prepare("SELECT * FROM inventory").all(),
+    query<InventoryRow>(
+      "SELECT variant_id, date, stock FROM inventory WHERE stock > 0 AND date >= $1 ORDER BY date",
+      [getTaipeiToday()],
+    ),
   ]);
-
-  const inventory = (inventoryRes.results as unknown as InventoryRow[]).map(rowToInventory);
 
   return buildMenuData(staticData.products, staticData.variants, inventory);
 };

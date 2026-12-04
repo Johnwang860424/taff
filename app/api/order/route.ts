@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { getDb } from "@/lib/cloudflare";
+import { withTransaction } from "@/lib/db";
 import { orderBodySchema } from "@/lib/order/validation";
-import { checkInventory } from "@/lib/order/inventory";
+import { checkOrder } from "@/lib/order/inventory";
 import { writeOrder } from "@/lib/order/repository";
 
 export async function POST(req: Request) {
@@ -13,20 +13,17 @@ export async function POST(req: Request) {
     }
     const { form, deliveryMethod, items } = parsed.data;
 
-    const db = await getDb();
+    // 驗證 (鎖庫存列) + 寫入訂單 + 扣庫存在同一個交易內完成
+    const result = await withTransaction(async (tx) => {
+      const check = await checkOrder(tx, items);
+      if (!check.ok) return check;
+      await writeOrder(tx, form, deliveryMethod, check.resolved);
+      return check;
+    });
 
-    // Check inventory
-    const { insufficient, resolved } = await checkInventory(db, items);
-
-    if (insufficient.length > 0) {
-      return NextResponse.json(
-        { error: "庫存不足", items: insufficient },
-        { status: 409 },
-      );
+    if (!result.ok) {
+      return NextResponse.json({ error: result.title, items: result.messages }, { status: 409 });
     }
-
-    // Write order + deduct stock (single atomic batch)
-    await writeOrder(db, form, deliveryMethod, resolved);
 
     return NextResponse.json({ ok: true });
   } catch (error) {

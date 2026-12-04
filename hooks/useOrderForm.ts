@@ -179,7 +179,7 @@ export function useOrderForm(
       if (res.status === 409) {
         const data = await res.json().catch(() => ({}));
         setSubmitError({
-          title: "庫存不足",
+          title: data.error ?? "庫存不足",
           items: data.items ?? ["部分品項庫存不足，請調整數量後再試。"],
         });
         return;

@@ -1,26 +1,25 @@
-import { getImagesBucket } from "./cloudflare";
+import { unstable_cache } from "next/cache";
+import { query } from "@/lib/db";
 
-/** 固定的 R2 物件 key，對應後台「前台圖片管理」頁面上傳的圖片 */
-const SITE_IMAGE_KEYS = {
-  home: "site/home",
-  "brand-story": "site/brand-story",
-  contact: "site/contact",
-} as const;
-
-export type SiteImageKey = keyof typeof SITE_IMAGE_KEYS;
+/** 固定版位圖片，對應後台「前台圖片管理」頁面 (site_images.key) */
+export type SiteImageKey = "home" | "brand-story" | "contact";
 
 /**
- * 取得固定版位圖片的相對 URL (帶版本號避免快取舊圖)；尚未上傳時回傳空字串。
- *
- * 直接讀 R2、不包 unstable_cache：使用這個函式的頁面 (home/brand/contact) 都宣告成
- * `dynamic = "force-dynamic"` 每次請求即時渲染。
- * 不要改回靜態或加上 unstable_cache —— 實測過純靜態頁 + revalidateTag 在 OpenNext 上
- * 不可靠：頁面會忽好忽壞地重生成空圖，且 unstable_cache 可能把空字串快取住。
+ * 所有固定版位圖片的網址 (Vercel Blob)，以 tag "site-images" 快取。
+ * 後台換圖時會呼叫 /api/revalidate 讓這份快取失效；每次上傳的網址都不同，不需要版本號。
  */
+const getSiteImages = unstable_cache(
+  async (): Promise<Partial<Record<SiteImageKey, string>>> => {
+    const rows = await query<{ key: SiteImageKey; url: string }>(
+      "SELECT key, url FROM site_images",
+    );
+    return Object.fromEntries(rows.map((r) => [r.key, r.url]));
+  },
+  ["site-images-v1"],
+  { revalidate: false, tags: ["site-images"] },
+);
+
+/** 取得固定版位圖片網址；尚未上傳時回傳空字串 */
 export async function getSiteImageUrl(key: SiteImageKey): Promise<string> {
-  const objectKey = SITE_IMAGE_KEYS[key];
-  const bucket = await getImagesBucket();
-  const head = await bucket.head(objectKey);
-  if (!head) return "";
-  return `/api/images/${objectKey}?v=${head.uploaded.getTime()}`;
+  return (await getSiteImages())[key] ?? "";
 }

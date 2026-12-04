@@ -1,79 +1,44 @@
 # Taff Dessert Studio
 
-`Taff Dessert Studio` 是一個以 `Next.js` 建置的甜點品牌網站，包含首頁、品牌故事、聯絡頁、線上菜單、購物車，以及串接 Google Sheets 的菜單讀取與訂單寫入流程。
+`Taff Dessert Studio` 是一個以 `Next.js` 建置的甜點品牌網站，包含首頁、品牌故事（含聯絡資訊）、線上菜單與購物車結帳，部署在 **Vercel**。
+
+商品、庫存、訂單存在 **Neon (PostgreSQL)**，圖片存在 **Vercel Blob**；兩者都由後台專案 `taff-backend` 管理（資料庫 schema 也在後台的 `migrations/`）。
 
 ## 功能
 
 - 品牌導向的形象首頁與內容頁面
-- 線上菜單，區分可宅配與限自取品項
+- 線上菜單，區分可宅配與限自取品項，依口味顯示可取貨日期
 - 購物車支援品項、口味、取貨日與數量管理
-- `POST /api/order` 可將訂單寫入 Google Sheets
-- 菜單資料從 Google Sheets 讀取，並做快取與手動更新
-- 頁面圖片從 Cloudinary 動態取得版本號，並支援手動清除快取
+- `POST /api/order`：在同一個資料庫交易內驗證品項 / 價格 / 庫存、寫入訂單並扣庫存
+- 後台異動後透過 `POST /api/revalidate` 即時更新快取
 
 ## 技術架構
 
-- `Next.js 16`
-- `React 19`
-- `TypeScript`
-- `Tailwind CSS`
-- `googleapis`
+- `Next.js 16` / `React 19` / `TypeScript` / `Tailwind CSS 4`
+- `@neondatabase/serverless`（Neon Postgres 驅動）
+- `zod`（訂單請求驗證）
 
 ## 路由
 
 - `/` 首頁
-- `/brand` 品牌故事
 - `/menu` 線上訂購菜單
 - `/cart` 購物車與結帳表單
-- `/contact` 聯絡資訊
+- `/brand` 關於塔芙（品牌故事 + 聯絡資訊）
 
 ## 本機開發
 
-### 前置需求
-
-- `Node.js`
-- `npm`
-- 可存取 Google Sheets 的 service account
-- Cloudinary 帳號（需有 API Key 與 API Secret）
-
-### 安裝
-
 ```bash
 npm install
+cp .env.example .env.local   # 填入 DATABASE_URL 與 ADMIN_SECRET_TOKEN
+npm run dev                  # http://localhost:3000
 ```
 
-### 環境變數
+資料表需先在後台專案執行 `npm run db:migrate` 建立。
 
-建立 `.env.local`：
-
-```bash
-GOOGLE_SERVICE_ACCOUNT_EMAIL=your-service-account@project.iam.gserviceaccount.com
-GOOGLE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
-GOOGLE_SPREADSHEET_ID=menu-spreadsheet-id
-GOOGLE_ORDER_SPREADSHEET_ID=order-spreadsheet-id
-
-CLOUDINARY_CLOUD_NAME=your-cloud-name
-CLOUDINARY_API_KEY=your-api-key
-CLOUDINARY_API_SECRET=your-api-secret
-
-ADMIN_SECRET_TOKEN=your-secret-token
-```
-
-說明：
-
-- `GOOGLE_SPREADSHEET_ID`：用來讀取菜單資料
-- `GOOGLE_ORDER_SPREADSHEET_ID`：用來寫入訂單資料
-- `GOOGLE_PRIVATE_KEY` 在 `.env.local` 內要保留 `\n` 換行跳脫字元
-- `CLOUDINARY_*`：用來從 Cloudinary Admin API 動態取得圖片版本號
-- `ADMIN_SECRET_TOKEN`：用來驗證 `/api/revalidate` 請求
-
-### 啟動
-
-```bash
-npm run dev
-```
-
-開啟 [http://localhost:3000](http://localhost:3000)。
+| 變數                 | 說明                                               |
+| -------------------- | -------------------------------------------------- |
+| `DATABASE_URL`       | Neon 連線字串，與後台共用同一個資料庫               |
+| `ADMIN_SECRET_TOKEN` | 驗證後台呼叫 `/api/revalidate` 的 token，需與後台一致 |
 
 ## 可用指令
 
@@ -84,49 +49,28 @@ npm run start
 npm run lint
 ```
 
-## 資料流程
+## 快取
 
-### 菜單資料
+| tag           | 內容                     | 失效時機                     |
+| ------------- | ------------------------ | ---------------------------- |
+| `menu`        | 品項與口味（不含庫存）   | 後台新增/修改/刪除品項、口味、庫存 |
+| `site-images` | 首頁 / 品牌頁固定圖片網址 | 後台更換固定圖片               |
 
-- 從 Google Sheets 的 `Products!A:E` 與 `Variants!A:D` 讀取靜態品項資料
-- 每次請求即時讀取 `Inventory!A:C` 庫存資料
-- 靜態資料使用 `unstable_cache` 搭配 `tags: ["menu"]` 做快取，手動透過 `POST /api/revalidate` 清除
-
-### 圖片快取
-
-- 頁面圖片（首頁、品牌故事、聯絡）透過 Cloudinary Admin API 取得版本號
-- 使用 Next.js fetch cache 搭配 `tags: [publicId]` 做快取
-- 可針對單張圖片或全部圖片手動清除快取
-
-### 訂單送出
-
-- 由 `POST /api/order` 接收購物車與表單資料
-- 依照 `YYYY-MM` 分組到對應工作表
-- 將訂單資料 append 到目標 Google Sheets
-
-## API
+庫存每次請求即時讀取，不快取。
 
 ### `POST /api/revalidate`
 
-手動清除指定 tag 的快取。
-
-**Request body：**
+Header `Authorization: <ADMIN_SECRET_TOKEN>`，body：
 
 ```json
-{
-  "secret": "your-secret-token",
-  "tag": "menu"
-}
+{ "tag": "menu" }
 ```
 
-**常用 tag：**
+## 部署到 Vercel
 
-| tag                     | 說明         |
-| ----------------------- | ------------ |
-| `menu`                  | 菜單靜態資料 |
-| `taff/site/home`        | 首頁圖片     |
-| `taff/site/brand-story` | 品牌故事圖片 |
-| `taff/site/contact`     | 聯絡頁圖片   |
+1. 在 Vercel 匯入此 repo，並連結與後台相同的 Neon 資料庫（會注入 `DATABASE_URL`）。
+2. 設定 `ADMIN_SECRET_TOKEN`（與後台相同）。
+3. 部署後把前台正式網址填到後台的 `FRONTEND_URL`。
 
 ## 專案結構
 
@@ -134,6 +78,7 @@ npm run lint
 app/                  Next.js App Router 頁面與 API routes
 components/           頁面元件與購物車相關 UI
 context/              購物車狀態管理
-lib/                  菜單讀取、Cloudinary 工具函數
+hooks/                加入購物車 / 結帳表單邏輯
+lib/                  資料庫 (db.ts)、菜單讀取、訂單驗證與寫入
 constants/            靜態常數資料
 ```
