@@ -79,9 +79,3 @@ Visual tokens (palette, fonts, `--radius-soft`, `--spacing-page`) are defined in
 ### Deployment
 
 Deploys to Vercel. `vercel.json` pins functions to `sin1` (Singapore) — keep the Neon database in the same region. Home, `/brand` and `/menu` are `force-dynamic` (home and menu show live inventory; keeping `/brand` dynamic means builds don't need DB access), while product/site-image data is tag-cached.
-
-## Spec workflow (OpenSpec)
-
-This repo uses OpenSpec (`openspec/`) for spec-driven change proposals: `openspec/specs/*/spec.md` holds current-state specs (e.g. `cart-context`, `cart-item-flavor-pickup`, `menu-flavor-schedule`), and `openspec/changes/` holds proposed/archived change packages. If asked to plan a non-trivial feature, check `openspec/specs/` first for the relevant existing spec before proposing changes to that behavior.
-
-Caveat: the `design-system` and `mobile-first-layout` specs predate the July 2026 redesign (they describe the old hamburger sidebar, editorial page numbers, and hover-list menu) — where they conflict with the code or `DESIGN.md`, the code/`DESIGN.md` is authoritative.
